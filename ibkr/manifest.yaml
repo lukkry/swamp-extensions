@@ -1,0 +1,19 @@
+manifestVersion: 1
+name: "@lukkry/ibkr"
+version: "2026.12.14.1"
+description: |
+  Run a saved Interactive Brokers XML Flex Query and store the original report
+  bytes as a Swamp file. Bind the token and query ID from a vault and call
+  fetch_report with the saved period or an explicit date range.
+repository: "https://github.com/lukkry/swamp-extensions"
+license: MIT
+models:
+  - ibkr.ts
+additionalFiles:
+  - README.md
+  - LICENSE
+  - THIRD_PARTY_NOTICES.txt
+labels:
+  - ibkr
+  - interactivebrokers
+  - finances

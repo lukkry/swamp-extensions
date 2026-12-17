@@ -1,0 +1,12 @@
+{
+  "fmt": { "exclude": ["SPEC.md"] },
+  "tasks": {
+    "check": "deno fmt --check && deno lint && deno check extensions/models/ibkr.ts",
+    "test": "deno test"
+  },
+  "lint": {
+    "rules": {
+      "exclude": ["no-import-prefix"]
+    }
+  }
+}

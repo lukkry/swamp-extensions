@@ -1,0 +1,13 @@
+id: 98414f14-fcaa-4f27-97df-4a398cab77c1
+name: flex-download
+version: 1
+vaults:
+  - default
+jobs:
+  - name: download
+    steps:
+      - name: fetch
+        task:
+          type: behavior
+          behavior: daily-flex
+          methodName: fetch_report
