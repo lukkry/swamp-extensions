@@ -65,7 +65,9 @@ const TERMINAL = new Map([
 ]);
 
 type Operation = "SendRequest" | "GetStatement";
-type AttemptResult = { kind: "throttled" } | { kind: "pending" } | {
+type AttemptResult = { kind: "throttled"; retryAfterMs: number } | {
+  kind: "pending";
+} | {
   kind: "reference";
   value: string;
 } | { kind: "report"; bytes: Uint8Array };
@@ -148,6 +150,15 @@ function waitUntil(at: number, signal: AbortSignal): Promise<void> {
 
 class FlexError extends Error {}
 
+function retryAfterMilliseconds(header: string | null): number {
+  const value = header?.trim() ?? "";
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  // HTTP-date begins with a weekday. Avoid Date.parse's numeric date formats.
+  if (!/^[a-z]{3}/i.test(value)) return 0;
+  const date = Date.parse(value);
+  return Number.isNaN(date) ? 0 : Math.max(0, date - Date.now());
+}
+
 async function readBounded(
   body: ReadableStream<Uint8Array> | null,
   limit: number,
@@ -185,6 +196,7 @@ export async function fetchReport(
   rawMethodArgs: unknown,
   caller: AbortSignal,
   started: number,
+  onPolling: () => void,
 ): Promise<{ bytes: Uint8Array; checkActive: () => void }> {
   const settings = globalArguments.safeParse(rawGlobalArgs);
   const inputs = methodArguments.safeParse(rawMethodArgs);
@@ -259,7 +271,14 @@ export async function fetchReport(
       if (response.status !== 200) {
         void response.body?.cancel().catch(() => {});
         checkAttempt();
-        if (response.status === 429) return { kind: "throttled" };
+        if (response.status === 429) {
+          return {
+            kind: "throttled",
+            retryAfterMs: retryAfterMilliseconds(
+              response.headers.get("Retry-After"),
+            ),
+          };
+        }
         throw new FlexError(`${operation}: HTTP ${response.status}`);
       }
       bytes = await readBounded(
@@ -286,7 +305,7 @@ export async function fetchReport(
       return { kind: "reference", value: result.reference };
     }
     const { code } = result;
-    if (code === "1018") return { kind: "throttled" };
+    if (code === "1018") return { kind: "throttled", retryAfterMs: 0 };
     if (code === "1019" && operation === "GetStatement") {
       return { kind: "pending" };
     }
@@ -314,12 +333,13 @@ export async function fetchReport(
         throw new Error(`${operation}: IBKR throttled, retry limit reached`);
       }
       checkActive();
-      if (end - performance.now() <= THROTTLE_DELAY) {
+      const delay = Math.max(THROTTLE_DELAY, result.retryAfterMs);
+      if (end - performance.now() <= delay) {
         throw new Error(
           `${operation}: IBKR throttled, insufficient fetch time to retry`,
         );
       }
-      await pause(THROTTLE_DELAY);
+      await pause(delay);
     }
   };
 
@@ -328,6 +348,7 @@ export async function fetchReport(
     if (submission.kind !== "reference") {
       throw new Error("SendRequest: invalid Flex XML response");
     }
+    onPolling();
     for (let poll = 1;; poll++) {
       await pause(config.pollIntervalSeconds * 1000);
       const result = await request("GetStatement", submission.value);

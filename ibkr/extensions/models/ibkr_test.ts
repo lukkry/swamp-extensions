@@ -21,6 +21,7 @@ const reply = (body: string) =>
   });
 
 type Fixture = string | ((signal: AbortSignal) => Response | Promise<Response>);
+const TEST_START = Date.UTC(2026, 11, 12, 9, 15, 3, 42);
 
 async function run(
   fixtures: Fixture[],
@@ -29,7 +30,7 @@ async function run(
   cancelAt?: number,
 ) {
   const clock = install({
-    now: Date.UTC(2026, 11, 12, 9, 15, 3, 42),
+    now: TEST_START,
     toFake: ["Date", "performance", "setTimeout", "clearTimeout"],
   });
   const caller = new AbortController();
@@ -43,6 +44,7 @@ async function run(
     redirect?: string;
   }[] = [];
   const writes: { spec: string; name: string; bytes: Uint8Array }[] = [];
+  const logs: string[] = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (input, init) => {
     requests.push({
@@ -65,6 +67,7 @@ async function run(
     const invocation = model.methods.fetch_report.execute(args, {
       globalArgs: { token, queryId, ...globalArgs },
       signal: caller.signal,
+      logger: { info: (message) => logs.push(message) },
       createFileWriter: (spec, name) => ({
         writeAll: (bytes) => {
           writes.push({ spec, name, bytes });
@@ -91,7 +94,7 @@ async function run(
       }
       assert.deepEqual(writes, []);
     }
-    return { requests, writes, error, result, settledAt };
+    return { requests, writes, logs, error, result, settledAt };
   } finally {
     globalThis.fetch = originalFetch;
     clock.uninstall();
@@ -100,11 +103,16 @@ async function run(
 
 Deno.test("fixed endpoints, encoded credentials and reference, exact report bytes and handles", async () => {
   for (const extra of ["", "<url>https://elsewhere.example/</url>"]) {
-    const { requests, writes, result, error } = await run([
+    const { requests, writes, logs, result, error } = await run([
       success(extra),
       report,
     ]);
     assert.equal(error, undefined);
+    assert.deepEqual(logs, [
+      "Submitting IBKR Flex Query",
+      "Waiting for IBKR to generate the report",
+      "Stored the IBKR Flex Query report",
+    ]);
     assert.deepEqual(requests.map(({ time }) => time), [0, 7000]);
     for (const [index, request] of requests.entries()) {
       assert.equal(request.url.origin, "https://ndcdyn.interactivebrokers.com");
@@ -466,6 +474,34 @@ Deno.test("throttle retry counts and backoff are scoped to an operation", async 
   const cancelled = await run([empty429], {}, {}, 1000);
   assert.equal(cancelled.error, "IBKR fetch cancelled");
   assert.equal(cancelled.requests.length, 1);
+});
+
+Deno.test("Retry-After extends throttle waits within the fetch deadline", async () => {
+  const throttle = (header: string) => () =>
+    new Response(null, { status: 429, headers: { "Retry-After": header } });
+  for (
+    const [header, delay] of [
+      ["90", 90_000],
+      [new Date(TEST_START + 90_000).toUTCString(), 89_958],
+      ["30", 61_000],
+      ["invalid", 61_000],
+    ] as const
+  ) {
+    const outcome = await run([throttle(header), success(), report]);
+    assert.equal(outcome.error, undefined);
+    assert.deepEqual(outcome.requests.map(({ time }) => time), [
+      0,
+      delay,
+      delay + 7_000,
+    ]);
+  }
+  const outcome = await run([success(), throttle("120")]);
+  assert.match(outcome.error ?? "", /insufficient fetch time/);
+  assert.deepEqual(outcome.requests.map(({ time }) => time), [0, 7_000]);
+  assert.deepEqual(outcome.logs, [
+    "Submitting IBKR Flex Query",
+    "Waiting for IBKR to generate the report",
+  ]);
 });
 
 Deno.test("request timeout and caller cancellation abort response-body reads", async () => {

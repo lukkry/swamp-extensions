@@ -137,8 +137,9 @@ backups for reports that contain account or transaction information.
 | `maxRetries`             | `1`        | Throttle retries per submission or poll. Set `0` to fail on the first throttle. |
 
 IBKR's token rate limit is shared across jobs. HTTP 429 and IBKR code `1018`
-trigger a 61-second backoff if the retry and fetch budgets permit. On a poll,
-code `1019` means the report is still pending. Other upstream failures end the
+trigger a backoff of at least 61 seconds if the retry and fetch budgets permit.
+An HTTP 429 can request a longer wait through `Retry-After`. On a poll, code
+`1019` means the report is still pending. Other upstream failures end the
 invocation. Use Swamp run status and file metadata to track fetches.
 
 ## Development

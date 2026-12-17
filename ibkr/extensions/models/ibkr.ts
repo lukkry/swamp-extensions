@@ -4,6 +4,7 @@ import type { z } from "npm:zod@4.6.7";
 interface FetchContext {
   globalArgs: Record<string, unknown>;
   signal: AbortSignal;
+  logger: { info: (message: string) => void };
   createFileWriter: (specName: string, name: string) => {
     writeAll: (bytes: Uint8Array) => Promise<unknown>;
   };
@@ -39,17 +40,20 @@ export const model = {
         context: FetchContext,
       ) => {
         const started = performance.now();
+        context.logger.info("Submitting IBKR Flex Query");
         const { bytes, checkActive } = await fetchReport(
           context.globalArgs,
           args,
           context.signal,
           started,
+          () => context.logger.info("Waiting for IBKR to generate the report"),
         );
         const name = args.artifactName ?? "flex-report";
         checkActive();
         const handle = await context.createFileWriter("report", name).writeAll(
           bytes,
         );
+        context.logger.info("Stored the IBKR Flex Query report");
         return { dataHandles: [handle] };
       },
     },
