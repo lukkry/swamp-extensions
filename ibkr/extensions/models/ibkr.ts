@@ -12,8 +12,15 @@ interface FetchContext {
 /** Fetch a saved Interactive Brokers XML Flex Query as a native Swamp file. */
 export const model = {
   type: "@lukkry/ibkr",
-  version: "2026.12.14.1",
+  version: "2026.12.17.1",
   globalArguments,
+  upgrades: [
+    {
+      toVersion: "2026.12.17.1",
+      description: "Carry existing Flex Query settings forward",
+      upgradeAttributes: (attributes: Record<string, unknown>) => attributes,
+    },
+  ],
   files: {
     report: {
       description: "Original XML bytes of the fetched Flex Query report",
